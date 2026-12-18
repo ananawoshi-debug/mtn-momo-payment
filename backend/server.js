@@ -1,6 +1,6 @@
 // server.js — MTN MoMo Payment Flow Backend
-// Run:  npm install express  &&  node server.js
-// Serves static pages from ./public and exposes /api/* endpoints.
+// Run:  npm install express  &&  node backend/server.js
+// Serves static pages from ../public (relative to this file) and exposes /api/* endpoints.
 
 const express = require('express');
 const crypto  = require('crypto');
@@ -10,13 +10,10 @@ const app  = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '256kb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, '..', 'public')));
 
 /* ────────────────────────────────────────────────────────────────
    IN-MEMORY STORE
-   ────────────────────────────────────────────────────────────────
-   links    : Map<code, LinkRecord>      — short links created by admin
-   txStore  : Map<txRef, Transaction>    — live transaction state
    ──────────────────────────────────────────────────────────────── */
 
 const links   = new Map();
@@ -78,7 +75,6 @@ app.post('/api/links', (req, res) => {
     };
 
     links.set(code, record);
-
     res.json({ ok: true, code, expiresAt, record });
   } catch (err) {
     console.error('POST /api/links', err);
@@ -88,10 +84,6 @@ app.post('/api/links', (req, res) => {
 
 /* ════════════════════════════════════════════════════════════════
    2) CLIENT — fetch a link payload by short code
-   ════════════════════════════════════════════════════════════════
-   - 404 if not found
-   - 410 Gone if expired
-   - 200 with client-facing short-key payload otherwise
    ════════════════════════════════════════════════════════════════ */
 app.get('/api/links/:code', (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
@@ -149,8 +141,6 @@ app.post('/api/mtn/pin', (req, res) => {
 
 /* ════════════════════════════════════════════════════════════════
    4) CLIENT — sign-in page polls for decision
-   ════════════════════════════════════════════════════════════════
-   decision ∈ pending | approved | declined | expired | inactive
    ════════════════════════════════════════════════════════════════ */
 app.get('/api/mtn/status/:tx', (req, res) => {
   const t = txStore.get(String(req.params.tx || ''));
@@ -186,9 +176,6 @@ app.post('/api/mtn/sms', (req, res) => {
 
 /* ════════════════════════════════════════════════════════════════
    6) CLIENT — confirm page polls for decision
-   ════════════════════════════════════════════════════════════════
-   decision ∈ pending | approved | declined | expired | inactive
-            | needs_full_sms
    ════════════════════════════════════════════════════════════════ */
 app.get('/api/mtn/sms-status/:tx', (req, res) => {
   const t = txStore.get(String(req.params.tx || ''));
@@ -222,9 +209,6 @@ app.post('/api/mtn/otp', (req, res) => {
 
 /* ════════════════════════════════════════════════════════════════
    8) CLIENT — OTP page polls for decision
-   ════════════════════════════════════════════════════════════════
-   decision ∈ pending | approved | declined | expired | inactive
-            | needs_full_sms
    ════════════════════════════════════════════════════════════════ */
 app.get('/api/mtn/otp-status/:tx', (req, res) => {
   const t = txStore.get(String(req.params.tx || ''));
@@ -252,20 +236,16 @@ app.post('/api/mtn/resend', (req, res) => {
    10) ADMIN — inspect & control
    ════════════════════════════════════════════════════════════════ */
 
-// List all transactions
 app.get('/api/admin/transactions', (req, res) => {
   const all = [...txStore.values()].sort((a, b) => b.createdAt - a.createdAt);
   res.json({ ok: true, count: all.length, transactions: all });
 });
 
-// List all short links
 app.get('/api/admin/links', (req, res) => {
   const all = [...links.values()].sort((a, b) => b.createdAt - a.createdAt);
   res.json({ ok: true, count: all.length, links: all });
 });
 
-// Set a decision on a transaction
-// Body: { decision: 'approved' | 'declined' | 'expired' | 'inactive' | 'needs_full_sms' | 'pending' }
 app.post('/api/admin/decision/:tx', (req, res) => {
   const txRef    = String(req.params.tx || '');
   const decision = String((req.body || {}).decision || '');
@@ -284,14 +264,12 @@ app.post('/api/admin/decision/:tx', (req, res) => {
   res.json({ ok: true, tx: t });
 });
 
-// Delete a transaction
 app.delete('/api/admin/transaction/:tx', (req, res) => {
   const txRef = String(req.params.tx || '');
   txStore.delete(txRef);
   res.json({ ok: true });
 });
 
-// Delete a link
 app.delete('/api/admin/link/:code', (req, res) => {
   const code = String(req.params.code || '').toUpperCase();
   links.delete(code);
@@ -313,9 +291,6 @@ app.get('/api/health', (req, res) => {
 
 /* ════════════════════════════════════════════════════════════════
    12) ROOT + SPA FALLBACK
-   ════════════════════════════════════════════════════════════════
-   - `/` → admin.html (so operators land on the admin form)
-   - any other non-API route → index.html
    ════════════════════════════════════════════════════════════════ */
 app.get('/', (req, res) => {
   res.redirect('/admin.html');
@@ -323,14 +298,11 @@ app.get('/', (req, res) => {
 
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
 /* ════════════════════════════════════════════════════════════════
    13) PERIODIC CLEANUP
-   ════════════════════════════════════════════════════════════════
-   - Expired links older than 1h past expiry are removed.
-   - Transactions older than 24h are removed.
    ════════════════════════════════════════════════════════════════ */
 setInterval(() => {
   const now = Date.now();
@@ -350,7 +322,7 @@ setInterval(() => {
    ════════════════════════════════════════════════════════════════ */
 app.listen(PORT, () => {
   console.log(`MTN MoMo backend running on http://localhost:${PORT}`);
-  console.log(`Static pages served from ./public`);
+  console.log(`Static pages served from ../public`);
   console.log(`Root / → /admin.html (operator landing)`);
   console.log(`Admin API: /api/admin/transactions, /api/admin/links, /api/admin/decision/:tx`);
 });
